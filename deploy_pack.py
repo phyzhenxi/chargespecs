@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""EV 充电规格库 · 部署打包器
+
+对已生成的静态站做 SEO/验证后处理，产出"可直接部署"的目录：
+  - 每页注入 canonical + meta description + JSON-LD 结构化数据（Place/Geo）
+  - 生成 sitemap.xml（全部页面 + lastmod）
+  - 生成 robots.txt（Allow all + Sitemap 指向）
+  - 生成 GSC 站点验证 HTML（提供 token 时）
+  - 生成 _headers（Cloudflare Pages 缓存与安全头）
+
+设计原则：
+  - 幂等：重复运行会替换已注入区块，不叠加
+  - 不编造：canonical/sitemap 用 BASE_URL；未配置则用占位符并醒目告警
+  - 护栏：注入内容不含背书/认证词；JSON-LD 只用可验证字段
+
+用法:
+  BASE_URL=https://your.domain python deploy_pack.py --site-dir site
+  python deploy_pack.py --site-dir site --base-url https://your.domain \
+      --gsc-token YOUR_TOKEN --raw-dir data/raw
+退出码: 0=成功, 2=缺站点目录, 5=配置错误
+"""
+import argparse, os, json, html, glob, sys
+from datetime import datetime, timezone
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PLACEHOLDER = "https://example.com"   # 必须替换，否则 canonical/sitemap 无效
+BLACKLIST = ["official", "certified", "endorsed", "partnership", "官方", "认证", "推荐", "合作"]
+MARK_S, MARK_E = "<!-- deploy-pack-start -->", "<!-- deploy-pack-end -->"
+
+
+def load_raw_by_id(raw_dir):
+    """读取原始站点数据，按 id 建索引，供 JSON-LD 取 geo/address。"""
+    by_id = {}
+    fetched_date = ""
+    for f in glob.glob(os.path.join(raw_dir, "stations_*.json")):
+        with open(f, encoding="utf-8") as fh:
+            d = json.load(fh)
+        fetched_date = d.get("_meta", {}).get("fetched_at", "")[:10] or fetched_date
+        for s in d.get("stations", []):
+            by_id[str(s.get("id"))] = s
+    return by_id, fetched_date
+
+
+def clean_base(base):
+    return (base or "").strip().rstrip("/")
+
+
+def meta_desc_station(name, facts_line):
+    txt = f"{name}. {facts_line}".replace('"', " ").replace("\n", " ")
+    return txt[:155]
+
+
+def station_block(canonical, desc, s):
+    """生成要注入到规格页 <head> 的 canonical + description + JSON-LD。"""
+    lines = [MARK_S, f'<link rel="canonical" href="{html.escape(canonical, quote=True)}">',
+             f'<meta name="description" content="{html.escape(desc, quote=True)}">']
+    ld = {"@context": "https://schema.org", "@type": "Place"}
+    if s:
+        if s.get("station_name"):
+            ld["name"] = s["station_name"]
+        addr = {}
+        if s.get("street_address"): addr["streetAddress"] = s["street_address"]
+        if s.get("city"): addr["addressLocality"] = s["city"]
+        if s.get("state"): addr["addressRegion"] = s["state"]
+        if s.get("zip"): addr["postalCode"] = s["zip"]
+        if addr:
+            addr["@type"] = "PostalAddress"
+            ld["address"] = addr
+        try:
+            lat, lon = float(s["latitude"]), float(s["longitude"])
+            ld["geo"] = {"@type": "GeoCoordinates", "latitude": lat, "longitude": lon}
+        except (KeyError, TypeError, ValueError):
+            pass
+    # 护栏：JSON-LD 不含背书词
+    payload = json.dumps(ld, ensure_ascii=False)
+    if any(w.lower() in payload.lower() for w in BLACKLIST):
+        lines.append(MARK_E)
+        return "\n".join(lines)
+    lines.append('<script type="application/ld+json">' + payload + '</script>')
+    lines.append(MARK_E)
+    return "\n".join(lines)
+
+
+def generic_block(canonical, desc):
+    return "\n".join([
+        MARK_S,
+        f'<link rel="canonical" href="{html.escape(canonical, quote=True)}">',
+        f'<meta name="description" content="{html.escape(desc, quote=True)}">',
+        MARK_E,
+    ])
+
+
+def inject(path, block):
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    if "</head>" not in text:
+        return False
+    # 移除旧注入区块（幂等）
+    while MARK_S in text and MARK_E in text:
+        i = text.index(MARK_S)
+        j = text.index(MARK_E) + len(MARK_E)
+        text = text[:i] + text[j:]
+    text = text.replace("</head>", "  " + block + "\n</head>", 1)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    return True
+
+
+def build_sitemap(site_dir, base, fetched_date):
+    urls = []
+    # 无扩展名 URL：与 Cloudflare Pages 的 .html→308 规范路径一致，避免跳转
+    for rel, pri in [("", "1.0"), ("calculator", "0.9"),
+                     ("privacy", "0.3"), ("about", "0.3"),
+                     ("contact", "0.3"), ("terms", "0.3")]:
+        loc = base + "/" + rel if rel else base + "/"
+        urls.append((loc, fetched_date, pri))
+    for f in sorted(glob.glob(os.path.join(site_dir, "stations", "*.html"))):
+        sid = os.path.splitext(os.path.basename(f))[0]
+        urls.append((f"{base}/stations/{sid}", fetched_date, "0.7"))
+    lines = ['<?xml version="1.0" encoding="UTF-8"?>',
+             '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
+    for loc, lastmod, pri in urls:
+        lines.append(f"  <url><loc>{html.escape(loc)}</loc>"
+                     f"<lastmod>{lastmod}</lastmod><priority>{pri}</priority></url>")
+    lines.append("</urlset>")
+    with open(os.path.join(site_dir, "sitemap.xml"), "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+    return len(urls)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--site-dir", default=os.path.join(HERE, "site"))
+    ap.add_argument("--raw-dir", default=os.path.join(HERE, "data", "raw"))
+    ap.add_argument("--base-url", default=os.environ.get("BASE_URL", PLACEHOLDER))
+    ap.add_argument("--gsc-token", default=os.environ.get("GSC_TOKEN", ""))
+    args = ap.parse_args()
+
+    if not os.path.isdir(args.site_dir):
+        print("ERROR: site dir not found:", args.site_dir); return 2
+    base = clean_base(args.base_url)
+    using_placeholder = base == PLACEHOLDER
+    if using_placeholder:
+        print("=" * 60, file=sys.stderr)
+        print("WARN: BASE_URL not set — using placeholder", PLACEHOLDER, file=sys.stderr)
+        print("canonical/sitemap will be INVALID until you set the real domain and re-run.", file=sys.stderr)
+        print("=" * 60, file=sys.stderr)
+
+    by_id, fetched = load_raw_by_id(args.raw_dir)
+    date = fetched or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+    # 1) 规格页注入
+    n_station = 0
+    for f in glob.glob(os.path.join(args.site_dir, "stations", "*.html")):
+        sid = os.path.splitext(os.path.basename(f))[0]
+        s = by_id.get(sid)
+        name = (s or {}).get("station_name", f"Charging station {sid}")
+        net = (s or {}).get("ev_network", "").replace("_", " ").title()
+        conn = ", ".join(((s or {}).get("ev_connector_types") or [])[:6])
+        facts_line = " | ".join(x for x in [net, conn, "EV charging specs"] if x)
+        block = station_block(f"{base}/stations/{sid}",
+                              meta_desc_station(name, facts_line), s)
+        if inject(f, block):
+            n_station += 1
+
+    # 2) 通用页注入
+    inject(os.path.join(args.site_dir, "index.html"),
+           generic_block(base + "/", "EV charging station specifications and cost calculator, compiled from AFDC public data."))
+    calc = os.path.join(args.site_dir, "calculator.html")
+    if os.path.exists(calc):
+        inject(calc, generic_block(base + "/calculator",
+               "Estimate EV charging cost and time. You enter the electricity price; no external price data."))
+    for name, desc in [
+        ("privacy.html", "How this site handles data and advertising cookies."),
+        ("about.html", "About EV Specs and its public AFDC data source."),
+        ("contact.html", "Contact EV Specs to report data errors or send feedback."),
+        ("terms.html", "Terms of use and data accuracy disclaimer for EV Specs."),
+    ]:
+        p = os.path.join(args.site_dir, name)
+        if os.path.exists(p):
+            inject(p, generic_block(base + "/" + os.path.splitext(name)[0], desc))
+
+    # 3) sitemap / robots
+    n_urls = build_sitemap(args.site_dir, base, date)
+    with open(os.path.join(args.site_dir, "robots.txt"), "w", encoding="utf-8") as f:
+        f.write(f"User-agent: *\nAllow: /\n\nSitemap: {base}/sitemap.xml\n")
+
+    # 4) GSC 验证文件
+    if args.gsc_token:
+        token = args.gsc_token.strip()
+        if token.startswith("google") and token.endswith(".html"):
+            vname = token
+        else:
+            vname = "google" + token + ".html"
+        with open(os.path.join(args.site_dir, vname), "w", encoding="utf-8") as f:
+            f.write("google-site-verification: " + vname + "\n")
+        print("GSC verification file:", vname)
+
+    # 5) Cloudflare Pages 头（缓存 + 安全）
+    with open(os.path.join(args.site_dir, "_headers"), "w", encoding="utf-8") as f:
+        f.write("""/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+/assets/*
+  Cache-Control: public, max-age=86400
+/stations/*
+  Cache-Control: public, max-age=3600
+""")
+
+    print(f"deploy pack OK: {n_station} pages injected, sitemap {n_urls} URLs, base={base}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

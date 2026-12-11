@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EV Charging Cost Calculator</title>
+<link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="/">EV Specs<span class="brand-sub">Charging station database</span></a>
+    <nav class="main-nav" aria-label="Primary">
+      <a href="/">Stations</a>
+      <a href="/calculator" aria-current="page">Calculator</a>
+      <a href="/about">About</a>
+      <a href="/#data-source">Data source</a>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="page-head">
+    <h1>EV Charging Cost Calculator</h1>
+    <p class="lead">Estimate the cost and time to add a given amount of range. You enter the electricity price — no external price data is used.</p>
+  </div>
+  <section class="calc card">
+    <label for="need">Energy needed (kWh)</label>
+    <input id="need" type="number" min="0" step="0.5" value="40">
+
+    <label for="price">Electricity price ($ / kWh)</label>
+    <input id="price" type="number" min="0" step="0.01" value="0.16">
+
+    <label for="level">Charger type</label>
+    <select id="level">
+      <option value="0.90">Level 2 (AC, ~90% efficient)</option>
+      <option value="0.85">DC Fast (~85% efficient)</option>
+      <option value="0.80">DC Fast, cold weather (~80%)</option>
+    </select>
+
+    <label for="power">Charger power (kW)</label>
+    <input id="power" type="number" min="0" step="1" value="7.2">
+
+    <div class="result" id="out">Enter values to see the estimate.</div>
+    <p class="hint">Cost = energy ÷ efficiency × price. Time = energy ÷ power. Actual results vary by vehicle, temperature and station.</p>
+  </section>
+</main>
+<footer class="src wrap" id="data-source">
+<nav class="legal-nav" aria-label="Legal"><a href="/privacy">Privacy</a><a href="/about">About</a><a href="/contact">Contact</a><a href="/terms">Terms</a></nav>
+Tool provided as-is · no affiliation with any charging network · data source: AFDC public data.</footer>
+<script>
+(function(){
+  function calc(){
+    var need=parseFloat(document.getElementById('need').value)||0;
+    var price=parseFloat(document.getElementById('price').value)||0;
+    var eff=parseFloat(document.getElementById('level').value)||0.9;
+    var power=parseFloat(document.getElementById('power').value)||0;
+    if(need<=0||power<=0){document.getElementById('out').textContent='Enter positive energy and power values.';return;}
+    var drawn=need/eff;
+    var cost=drawn*price;
+    var hours=drawn/power;
+    var mins=Math.round(hours*60);
+    document.getElementById('out').innerHTML=
+      '<strong>≈ $'+cost.toFixed(2)+'</strong> · about '+(mins>=60?(Math.floor(mins/60)+'h '+(mins%60)+'m'):(mins+' min'))+
+      ' at '+power+' kW ('+drawn.toFixed(1)+' kWh drawn from grid)';
+  }
+  ['need','price','level','power'].forEach(function(id){
+    document.getElementById(id).addEventListener('input',calc);
+  });
+  calc();
+})();
+</script>
+</body>
+</html>
