@@ -114,7 +114,18 @@ jobs:
 
       - name: Deploy to Cloudflare Pages
         if: steps.pipeline.outputs.published == 'true'
-        run: npx --yes wrangler@4.172.1 pages deploy site --project-name=ev-specs --branch=main
+        run: |
+          set +e
+          npx --yes wrangler@4.172.1 pages deploy site --project-name=ev-specs --branch=main 2>&1 | tee /tmp/deploy_output.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            echo "=== deploy failed rc=$rc; surfacing key error lines as annotations ==="
+            grep -iE 'error|denied|permission|forbidden|unauthor|401|403|authentication|invalid|not found|unknown|token|account|project' /tmp/deploy_output.log | tail -20 | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+            exit "$rc"
+          fi
 
       - name: Persist gate baseline
         if: steps.pipeline.outputs.published == 'true'
