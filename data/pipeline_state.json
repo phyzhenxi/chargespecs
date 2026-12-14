@@ -1,8 +1,8 @@
 {
-  "fingerprint": "b0b248c9210f5853d2cb8c040f7ea2dc901ad2af8aa9ce96b90cf60f5593ed10",
-  "station_count": 1200,
-  "page_count": 1200,
-  "last_run": "2026-12-11T04:15:30.969729+00:00",
-  "last_source_fetched_at": "2026-12-11T04:14:47.027315+00:00",
+  "fingerprint": "4f155c8e30ef2ef0c8be5fca405505c71ff76f3500a48449410182a7d7c3d695",
+  "station_count": 22996,
+  "page_count": 871,
+  "last_run": "2026-12-14T02:50:33.421582+00:00",
+  "last_source_fetched_at": "2026-12-14T02:50:21.371261+00:00",
   "state": "CA,NV"
 }
