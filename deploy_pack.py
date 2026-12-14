@@ -117,7 +117,7 @@ def inject(path, block):
 def build_sitemap(site_dir, base, fetched_date):
     urls = []
     # 无扩展名 URL：与 Cloudflare Pages 的 .html→308 规范路径一致，避免跳转
-    for rel, pri in [("", "1.0"), ("calculator", "0.9"),
+    for rel, pri in [("", "1.0"), ("finder", "0.9"), ("calculator", "0.9"),
                      ("privacy", "0.3"), ("about", "0.3"),
                      ("contact", "0.3"), ("terms", "0.3")]:
         loc = base + "/" + rel if rel else base + "/"
@@ -186,7 +186,11 @@ def main():
 
     # 2) 通用页注入
     inject(os.path.join(args.site_dir, "index.html"),
-           generic_block(base + "/", "EV charging station specifications and cost calculator, compiled from AFDC public data."))
+           generic_block(base + "/", "EV charging station specs: fast-charge coverage, connector availability, free and 24-hour charging by city, compiled from AFDC public data."))
+    finder = os.path.join(args.site_dir, "finder.html")
+    if os.path.exists(finder):
+        inject(finder, generic_block(base + "/finder",
+               "Find EV charging by connector type, DC fast charging, free access and 24-hour availability across cities."))
     calc = os.path.join(args.site_dir, "calculator.html")
     if os.path.exists(calc):
         inject(calc, generic_block(base + "/calculator",
@@ -224,6 +228,8 @@ def main():
   Referrer-Policy: strict-origin-when-cross-origin
 /assets/*
   Cache-Control: public, max-age=86400
+/data/*
+  Cache-Control: public, max-age=3600
 /cities/*
   Cache-Control: public, max-age=3600
 """)

@@ -98,6 +98,8 @@ jobs:
         if: steps.pipeline.outputs.published == 'true'
         run: |
           test -f site/index.html
+          test -f site/finder.html
+          test -f site/data/city-index.json
           test -f site/sitemap.xml
           test -f site/robots.txt
           test -f site/_headers

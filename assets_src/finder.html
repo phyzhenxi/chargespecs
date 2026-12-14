@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Find an EV Charger by Plug Type, Fast Charge &amp; Free Access</title>
+<link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="/">EV Specs<span class="brand-sub">Charging station database</span></a>
+    <nav class="main-nav" aria-label="Primary">
+      <a href="/">Stations</a>
+      <a href="/finder" aria-current="page">Find a charger</a>
+      <a href="/calculator">Calculator</a>
+      <a href="/about">About</a>
+      <a href="/#data-source">Data source</a>
+    </nav>
+  </div>
+</header>
+<main class="wrap finder">
+  <div class="page-head">
+    <h1>Find a charger that fits your car</h1>
+    <p class="lead">Filter cities by connector, DC fast charging, free access and 24-hour availability — computed from AFDC public station data. Results link to full station lists.</p>
+  </div>
+  <section class="card">
+    <div class="filters">
+      <div>
+        <label for="state">State</label>
+        <select id="state"><option value="">All states</option></select>
+      </div>
+      <div>
+        <label for="connector">My car's plug</label>
+        <select id="connector">
+          <option value="">Any connector</option>
+          <option value="J1772COMBO">CCS (Combo)</option>
+          <option value="CHADEMO">CHAdeMO</option>
+          <option value="TESLA">Tesla</option>
+          <option value="J3271">NACS / J3400</option>
+          <option value="J1772">J1772 (Level 2)</option>
+        </select>
+      </div>
+      <div>
+        <label for="fast">DC fast charging</label>
+        <select id="fast">
+          <option value="">Any</option>
+          <option value="yes">Has fast chargers</option>
+          <option value="no">No fast chargers</option>
+        </select>
+      </div>
+      <div>
+        <label for="free">Free charging</label>
+        <select id="free">
+          <option value="">Any</option>
+          <option value="yes">Has free stations</option>
+        </select>
+      </div>
+      <div>
+        <label for="h24">Access</label>
+        <select id="h24">
+          <option value="">Any</option>
+          <option value="yes">Has 24-hour stations</option>
+        </select>
+      </div>
+    </div>
+  </section>
+  <p class="count" id="count">Loading data…</p>
+  <div id="result"></div>
+  <p class="note">Based on AFDC public records; a station may be unavailable or require an app. Always confirm live status with the operator before travelling. This tool does not show real-time availability.</p>
+</main>
+<footer class="src wrap" id="data-source">
+  <nav class="legal-nav" aria-label="Legal">
+    <a href="/privacy">Privacy</a><a href="/about">About</a>
+    <a href="/contact">Contact</a><a href="/terms">Terms</a>
+  </nav>
+  数据：AFDC（美国能源部开放数据，可用于任何目的） · 更新 <span id="updated">—</span>
+</footer>
+<script>
+(function () {
+  var stateEl = document.getElementById('state');
+  var connEl = document.getElementById('connector');
+  var fastEl = document.getElementById('fast');
+  var freeEl = document.getElementById('free');
+  var h24El = document.getElementById('h24');
+  var countEl = document.getElementById('count');
+  var resultEl = document.getElementById('result');
+  var data = [];
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c];
+    });
+  }
+
+  function render() {
+    var st = stateEl.value;
+    var conn = connEl.value;
+    var fast = fastEl.value;
+    var free = freeEl.value;
+    var h24 = h24El.value;
+    var rows = data.filter(function (c) {
+      if (st && c.st !== st) return false;
+      if (conn && (c.connectors || []).indexOf(conn) < 0) return false;
+      if (fast === 'yes' && !(c.dc_ports > 0)) return false;
+      if (fast === 'no' && (c.dc_ports > 0)) return false;
+      if (free === 'yes' && !(c.free > 0)) return false;
+      if (h24 === 'yes' && !(c.h24 > 0)) return false;
+      return true;
+    });
+    rows.sort(function (a, b) { return b.dc_ports - a.dc_ports || b.n - a.n; });
+    countEl.textContent = rows.length + ' cities match your filters';
+    if (!rows.length) {
+      resultEl.innerHTML = '<div class="card empty">No cities match. Try loosening a filter.</div>';
+      return;
+    }
+    var head = '<table><thead><tr><th>City</th><th>Stations</th><th>Fast ports</th><th>Free</th><th>24h</th></tr></thead><tbody>';
+    var body = rows.slice(0, 300).map(function (c) {
+      var badges = '';
+      if (c.dc_ports > 0) badges += '<span class="badge">DC fast</span>';
+      if (c.free > 0) badges += '<span class="badge">free</span>';
+      return '<tr><td><a href="' + esc(c.path) + '">' + esc(c.city) + ', ' + esc(c.st) + '</a>' + badges + '</td>' +
+        '<td>' + c.n + '</td><td>' + c.dc_ports + '</td><td>' + c.free + '</td><td>' + c.h24 + '</td></tr>';
+    }).join('');
+    resultEl.innerHTML = head + body + '</tbody></table>' +
+      (rows.length > 300 ? '<p class="count">Showing top 300 of ' + rows.length + ' cities.</p>' : '');
+  }
+
+  [stateEl, connEl, fastEl, freeEl, h24El].forEach(function (el) {
+    el.addEventListener('change', render);
+  });
+
+  fetch('/data/city-index.json')
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      data = d.cities || [];
+      document.getElementById('updated').textContent = d.updated || '—';
+      var states = {};
+      data.forEach(function (c) { states[c.st] = 1; });
+      Object.keys(states).sort().forEach(function (s) {
+        var o = document.createElement('option');
+        o.value = s; o.textContent = s;
+        stateEl.appendChild(o);
+      });
+      render();
+    })
+    .catch(function () {
+      countEl.textContent = 'Could not load data.';
+    });
+})();
+</script>
+</body>
+</html>

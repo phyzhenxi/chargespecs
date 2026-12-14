@@ -27,6 +27,7 @@ _test_site/
 _test_site_full/
 _run_logs.zip
 _push_payload.json
+.workbuddy/
 
 # ===== 本地 Windows 计划任务方案（已废弃，改用 GitHub Actions）=====
 run_daily.ps1
