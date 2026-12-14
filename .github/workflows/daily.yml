@@ -108,9 +108,15 @@ jobs:
           if grep -q '\.html' site/sitemap.xml; then
             echo "::error::sitemap contains .html URLs (would cause 308 redirects)"; exit 1
           fi
-          n=$(find site/stations -name '*.html' | wc -l)
-          echo "generated station pages: $n"
-          test "$n" -gt 100
+          n=$(find site/cities -name '*.html' | wc -l)
+          echo "generated city pages: $n"
+          test "$n" -gt 20
+          # 硬闸门：部署文件总数不得逼近 Cloudflare 免费版 20000 上限
+          total=$(find site -type f | wc -l)
+          echo "total deploy files: $total"
+          if [ "$total" -gt 19000 ]; then
+            echo "::error::deploy file count $total exceeds safe cap 19000"; exit 1
+          fi
 
       - name: Deploy to Cloudflare Pages
         if: steps.pipeline.outputs.published == 'true'

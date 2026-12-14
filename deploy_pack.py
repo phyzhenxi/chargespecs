@@ -2,7 +2,8 @@
 """EV 充电规格库 · 部署打包器
 
 对已生成的静态站做 SEO/验证后处理，产出"可直接部署"的目录：
-  - 每页注入 canonical + meta description + JSON-LD 结构化数据（Place/Geo）
+  - 每页注入 canonical + meta description + JSON-LD 结构化数据
+    （城市聚合页用 CollectionPage/ItemList，通用页用普通描述）
   - 生成 sitemap.xml（全部页面 + lastmod）
   - 生成 robots.txt（Allow all + Sitemap 指向）
   - 生成 GSC 站点验证 HTML（提供 token 时）
@@ -28,50 +29,57 @@ BLACKLIST = ["official", "certified", "endorsed", "partnership", "官方", "认�
 MARK_S, MARK_E = "<!-- deploy-pack-start -->", "<!-- deploy-pack-end -->"
 
 
-def load_raw_by_id(raw_dir):
-    """读取原始站点数据，按 id 建索引，供 JSON-LD 取 geo/address。"""
-    by_id = {}
-    fetched_date = ""
+def slugify(text):
+    import re
+    s = re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")
+    return s or "unknown"
+
+
+def load_city_meta(raw_dir):
+    """读取原始站点，按 (state, city-slug) 统计站点数，供城市页 JSON-LD 用。
+
+    返回 dict: "<state-lower>-<city-slug>" -> {"city":..,"st":..,"n":..}
+    跨快照按 station id 去重；按 slug 聚合，显示名取出现最多的写法——均与 build.py 一致。
+    """
+    import collections
+    buckets = {}
+    seen = set()
     for f in glob.glob(os.path.join(raw_dir, "stations_*.json")):
         with open(f, encoding="utf-8") as fh:
             d = json.load(fh)
-        fetched_date = d.get("_meta", {}).get("fetched_at", "")[:10] or fetched_date
         for s in d.get("stations", []):
-            by_id[str(s.get("id"))] = s
-    return by_id, fetched_date
+            sid = s.get("id")
+            if sid in seen:
+                continue
+            seen.add(sid)
+            st = (s.get("state") or "").strip().upper() or "NA"
+            city = (s.get("city") or "").strip() or "Unknown"
+            key = f"{st.lower()}-{slugify(city)}"
+            b = buckets.setdefault(key, {"names": collections.Counter(), "st": st})
+            b["names"][city] += 1
+    return {k: {"city": b["names"].most_common(1)[0][0],
+                "st": b["st"], "n": sum(b["names"].values())}
+            for k, b in buckets.items()}
 
 
 def clean_base(base):
     return (base or "").strip().rstrip("/")
 
 
-def meta_desc_station(name, facts_line):
-    txt = f"{name}. {facts_line}".replace('"', " ").replace("\n", " ")
+def meta_desc_city(city, st, n):
+    txt = (f"{n} EV charging stations in {city}, {st} with specifications "
+           f"(connectors, power, access). Data: AFDC public dataset.").replace('"', " ")
     return txt[:155]
 
 
-def station_block(canonical, desc, s):
-    """生成要注入到规格页 <head> 的 canonical + description + JSON-LD。"""
+def city_block(canonical, desc, city, st, n):
+    """城市聚合页 head 区块：canonical + description + CollectionPage JSON-LD。"""
     lines = [MARK_S, f'<link rel="canonical" href="{html.escape(canonical, quote=True)}">',
              f'<meta name="description" content="{html.escape(desc, quote=True)}">']
-    ld = {"@context": "https://schema.org", "@type": "Place"}
-    if s:
-        if s.get("station_name"):
-            ld["name"] = s["station_name"]
-        addr = {}
-        if s.get("street_address"): addr["streetAddress"] = s["street_address"]
-        if s.get("city"): addr["addressLocality"] = s["city"]
-        if s.get("state"): addr["addressRegion"] = s["state"]
-        if s.get("zip"): addr["postalCode"] = s["zip"]
-        if addr:
-            addr["@type"] = "PostalAddress"
-            ld["address"] = addr
-        try:
-            lat, lon = float(s["latitude"]), float(s["longitude"])
-            ld["geo"] = {"@type": "GeoCoordinates", "latitude": lat, "longitude": lon}
-        except (KeyError, TypeError, ValueError):
-            pass
-    # 护栏：JSON-LD 不含背书词
+    ld = {"@context": "https://schema.org", "@type": "CollectionPage",
+          "name": f"EV Charging Stations in {city}, {st}",
+          "description": f"{n} charging stations with published specifications",
+          "numberOfItems": n}
     payload = json.dumps(ld, ensure_ascii=False)
     if any(w.lower() in payload.lower() for w in BLACKLIST):
         lines.append(MARK_E)
@@ -114,9 +122,12 @@ def build_sitemap(site_dir, base, fetched_date):
                      ("contact", "0.3"), ("terms", "0.3")]:
         loc = base + "/" + rel if rel else base + "/"
         urls.append((loc, fetched_date, pri))
-    for f in sorted(glob.glob(os.path.join(site_dir, "stations", "*.html"))):
-        sid = os.path.splitext(os.path.basename(f))[0]
-        urls.append((f"{base}/stations/{sid}", fetched_date, "0.7"))
+    # 城市聚合页与州枢纽页（无扩展名 URL，与 Cloudflare 规范路径一致）
+    for f in sorted(glob.glob(os.path.join(site_dir, "cities", "*.html"))):
+        slug = os.path.splitext(os.path.basename(f))[0]
+        # 州枢纽页（如 ca）优先级略高于城市页（如 ca-los-angeles）
+        pri = "0.8" if "-" not in slug else "0.7"
+        urls.append((f"{base}/cities/{slug}", fetched_date, pri))
     lines = ['<?xml version="1.0" encoding="UTF-8"?>',
              '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
     for loc, lastmod, pri in urls:
@@ -146,22 +157,32 @@ def main():
         print("canonical/sitemap will be INVALID until you set the real domain and re-run.", file=sys.stderr)
         print("=" * 60, file=sys.stderr)
 
-    by_id, fetched = load_raw_by_id(args.raw_dir)
+    cities = load_city_meta(args.raw_dir)
+    # 抓取日期从原始数据取（与 build.py 一致）
+    fetched = ""
+    for f in glob.glob(os.path.join(args.raw_dir, "stations_*.json")):
+        with open(f, encoding="utf-8") as fh:
+            d = json.load(fh)
+        fetched = d.get("_meta", {}).get("fetched_at", "")[:10] or fetched
     date = fetched or datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
-    # 1) 规格页注入
-    n_station = 0
-    for f in glob.glob(os.path.join(args.site_dir, "stations", "*.html")):
-        sid = os.path.splitext(os.path.basename(f))[0]
-        s = by_id.get(sid)
-        name = (s or {}).get("station_name", f"Charging station {sid}")
-        net = (s or {}).get("ev_network", "").replace("_", " ").title()
-        conn = ", ".join(((s or {}).get("ev_connector_types") or [])[:6])
-        facts_line = " | ".join(x for x in [net, conn, "EV charging specs"] if x)
-        block = station_block(f"{base}/stations/{sid}",
-                              meta_desc_station(name, facts_line), s)
+    # 1) 城市聚合页注入（canonical + description + CollectionPage JSON-LD）
+    n_city = 0
+    for f in glob.glob(os.path.join(args.site_dir, "cities", "*.html")):
+        slug = os.path.splitext(os.path.basename(f))[0]
+        if "-" in slug:   # 城市页 ca-los-angeles；州枢纽页 ca 单独按通用页处理
+            info = cities.get(slug, {})
+            city = info.get("city", slug.split("-", 1)[-1].replace("-", " ").title())
+            st = info.get("st", slug.split("-", 1)[0].upper())
+            n = info.get("n", 0)
+            block = city_block(f"{base}/cities/{slug}",
+                               meta_desc_city(city, st, n), city, st, n)
+        else:             # 州枢纽页
+            st = slug.upper()
+            block = generic_block(f"{base}/cities/{slug}",
+                                  f"Browse EV charging station specifications by city in {st}.")
         if inject(f, block):
-            n_station += 1
+            n_city += 1
 
     # 2) 通用页注入
     inject(os.path.join(args.site_dir, "index.html"),
@@ -203,11 +224,11 @@ def main():
   Referrer-Policy: strict-origin-when-cross-origin
 /assets/*
   Cache-Control: public, max-age=86400
-/stations/*
+/cities/*
   Cache-Control: public, max-age=3600
 """)
 
-    print(f"deploy pack OK: {n_station} pages injected, sitemap {n_urls} URLs, base={base}")
+    print(f"deploy pack OK: {n_city} pages injected, sitemap {n_urls} URLs, base={base}")
     return 0
 
 

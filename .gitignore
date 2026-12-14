@@ -16,12 +16,17 @@ __pycache__/
 # ===== 原始数据快照与暂存区（云端每次重新抓取，不需要入库）=====
 data/raw/
 data/staging/
+data/_fulltest/
 data/pipeline.log
 
 # ===== 生成产物：云端每日重建，不入库（回滚靠 Cloudflare 部署历史）=====
 site/
 site_staging/
 site_prev/
+_test_site/
+_test_site_full/
+_run_logs.zip
+_push_payload.json
 
 # ===== 本地 Windows 计划任务方案（已废弃，改用 GitHub Actions）=====
 run_daily.ps1
