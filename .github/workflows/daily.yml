@@ -103,6 +103,7 @@ jobs:
           test -f site/sitemap.xml
           test -f site/robots.txt
           test -f site/_headers
+          test -f site/404.html
           test -f "site/$GSC_TOKEN"
           if grep -q 'rel="canonical" href="https://example.com' site/index.html; then
             echo "::error::placeholder BASE_URL leaked into generated pages"; exit 1

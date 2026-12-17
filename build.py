@@ -335,6 +335,11 @@ def main():
         finder_src = os.path.join(ASSETS_SRC, "finder.html")
         if os.path.exists(finder_src):
             shutil.copy2(finder_src, os.path.join(SITE_DIR, "finder.html"))
+        # 自定义 404：防止未知路径（含历史 /stations/<id> URL）软 404 到首页，
+        # 造成 Google 的"备用页面/规范不一致"排除。Cloudflare Pages 会用它返回真正 404。
+        notfound_src = os.path.join(ASSETS_SRC, "404.html")
+        if os.path.exists(notfound_src):
+            shutil.copy2(notfound_src, os.path.join(SITE_DIR, "404.html"))
         shutil.copy2(os.path.join(ASSETS_SRC, "style.css"),
                      os.path.join(SITE_DIR, "assets", "style.css"))
         # 合规页面（AdSense 审核要求：隐私政策为硬性，关于/联系/条款为宜备）
