@@ -19,8 +19,9 @@ import json
 import os
 import sys
 import urllib.parse
-import urllib.request
 from datetime import datetime, timedelta, timezone
+
+import netutil
 
 SITE = "https://chargespecs.com"
 SITE_URL_ENC = urllib.parse.quote(SITE, safe="")  # GSC API 要求 URL 编码
@@ -56,47 +57,49 @@ def gsc_access_token(env):
         "refresh_token": env["GSC_REFRESH_TOKEN"],
         "grant_type": "refresh_token",
     }).encode()
-    req = urllib.request.Request(
-        TOKEN_URL, data=data,
-        headers={"Content-Type": "application/x-www-form-urlencoded"},
-    )
     try:
-        tok = json.load(urllib.request.urlopen(req, timeout=30))
+        tok = netutil.request_json(
+            TOKEN_URL, data,
+            {"Content-Type": "application/x-www-form-urlencoded"},
+            timeout=30,
+        )
+        if "error" in tok:
+            return None, f"refresh token 换取 access_token 失败: {str(tok)[:120]}"
         return tok["access_token"], None
     except Exception as e:
         return None, f"refresh token 换取 access_token 失败: {str(e)[:120]}"
 
 
-def gsc_query(token, start, end, dimensions, row_limit=100, aggregation="total"):
+def gsc_query(token, start, end, dimensions, row_limit=100, aggregation=None):
     """调用 GSC Search Analytics API。"""
-    body = json.dumps({
+    payload = {
         "startDate": start,
         "endDate": end,
         "dimensions": dimensions,
         "type": "web",
         "rowLimit": row_limit,
-        "aggregationType": aggregation,
-    }).encode()
+    }
+    if aggregation:
+        payload["aggregationType"] = aggregation
+    body = json.dumps(payload).encode()
     url = f"{GSC_BASE}/{SITE_URL_ENC}/searchAnalytics/query"
-    req = urllib.request.Request(
-        url, data=body,
-        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+    d = netutil.request_json(
+        url, body,
+        {"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        timeout=60,
     )
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return json.load(r)
+    if "error" in d:
+        raise RuntimeError(str(d["error"])[:160])
+    return d
 
 
-def listed_urls(token, start, end, cap=50000):
+def listed_urls(token, start, end, cap=1000):
     """统计报告期内产生过展示的 URL 数（≈被 Google 发现/索引的页面）。"""
-    seen = set()
-    for agg in ("byPage", "byProperty"):
-        try:
-            d = gsc_query(token, start, end, ["page"], row_limit=cap, aggregation=agg)
-            for row in d.get("rows", []):
-                seen.add(row["keys"][0])
-        except Exception:
-            continue
-    return seen
+    try:
+        d = gsc_query(token, start, end, ["page"], row_limit=cap)
+    except Exception:
+        return set()
+    return {row["keys"][0] for row in d.get("rows", [])}
 
 
 def cf_zone_id(token):
@@ -104,12 +107,11 @@ def cf_zone_id(token):
     q = json.dumps({"query":
         f'{{ viewer {{ zones(filter: {{zoneHost: "{CF_ZONE_HOST}"}}) {{ id }} }} }}'
     }).encode()
-    req = urllib.request.Request(
-        CF_GRAPHQL, data=q,
-        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+    d = netutil.request_json(
+        CF_GRAPHQL, q,
+        {"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        timeout=30,
     )
-    with urllib.request.urlopen(req, timeout=30) as r:
-        d = json.load(r)
     try:
         return d["data"]["viewer"]["zones"][0]["id"]
     except (KeyError, IndexError, TypeError):
@@ -137,12 +139,11 @@ def cf_requests(token, zone_id, start_dt, end_dt):
         "start": start_dt.strftime("%Y-%m-%dT00:00:00Z"),
         "end": end_dt.strftime("%Y-%m-%dT00:00:00Z"),
     }
-    req = urllib.request.Request(
-        CF_GRAPHQL, data=json.dumps({"query": gql, "variables": variables}).encode(),
-        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+    d = netutil.request_json(
+        CF_GRAPHQL, json.dumps({"query": gql, "variables": variables}),
+        {"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        timeout=45,
     )
-    with urllib.request.urlopen(req, timeout=45) as r:
-        d = json.load(r)
     if d.get("errors"):
         raise RuntimeError(str(d["errors"])[:150])
     try:
@@ -159,11 +160,11 @@ def notify(env, text):
     if not url:
         return False
     try:
-        payload = json.dumps({"msgtype": "text", "text": {"content": text}}).encode()
-        req = urllib.request.Request(url, data=payload,
-                                     headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=10):
-            return True
+        netutil.request_json(
+            url, json.dumps({"msgtype": "text", "text": {"content": text}}),
+            {"Content-Type": "application/json"}, timeout=10,
+        )
+        return True
     except Exception:
         return False
 
