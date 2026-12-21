@@ -103,17 +103,13 @@ def listed_urls(token, start, end, cap=1000):
 
 
 def cf_zone_id(token):
-    """根据主机名查 Cloudflare zone id。"""
-    q = json.dumps({"query":
-        f'{{ viewer {{ zones(filter: {{zoneHost: "{CF_ZONE_HOST}"}}) {{ id }} }} }}'
-    }).encode()
+    """根据主机名查 Cloudflare zone id（REST API）。"""
+    url = f"https://api.cloudflare.com/client/v4/zones?name={CF_ZONE_HOST}"
     d = netutil.request_json(
-        CF_GRAPHQL, q,
-        {"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-        timeout=30,
+        url, None, {"Authorization": f"Bearer {token}"}, timeout=30
     )
     try:
-        return d["data"]["viewer"]["zones"][0]["id"]
+        return d["result"][0]["id"]
     except (KeyError, IndexError, TypeError):
         return None
 
@@ -124,12 +120,13 @@ def cf_requests(token, zone_id, start_dt, end_dt):
       viewer {
         zones(filter: {zoneTag: $zone}) {
           httpRequestsAdaptiveGroups(
-            filter: {datetime_geq: $start, datetime_lt: $end, requestSource: "traffic"}
+            filter: {datetime_geq: $start, datetime_lt: $end, requestSource: "eyeball"}
             limit: 500
             orderBy: [datetime_DESC]
           ) {
+            count
             dimensions { date: datetime }
-            sum { requests, bytes }
+            sum { edgeResponseBytes }
           }
         }
       }
@@ -150,8 +147,8 @@ def cf_requests(token, zone_id, start_dt, end_dt):
         groups = d["data"]["viewer"]["zones"][0]["httpRequestsAdaptiveGroups"]
     except (KeyError, IndexError, TypeError):
         groups = []
-    total_req = sum(g["sum"]["requests"] for g in groups)
-    total_bytes = sum(g["sum"]["bytes"] for g in groups)
+    total_req = sum(g.get("count", 0) for g in groups)
+    total_bytes = sum(g.get("sum", {}).get("edgeResponseBytes", 0) for g in groups)
     return total_req, total_bytes, len(groups)
 
 
@@ -234,7 +231,7 @@ def main():
                 end_dt = datetime.combine(end_date + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc)
                 reqs, byts, days = cf_requests(cf_token, zid, start_dt, end_dt)
                 lines.append("[Cloudflare 访问量]")
-                lines.append(f"  请求数 Requests    : {reqs:,}（约 {days} 天数据）")
+                lines.append(f"  请求数 Requests    : {reqs:,}（{args.days} 天）")
                 lines.append(f"  传输量 Bandwidth   : {byts/1024/1024:.1f} MB")
         except Exception as ex:
             lines.append(f"[Cloudflare] 查询失败: {str(ex)[:160]}")
